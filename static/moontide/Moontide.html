@@ -103,8 +103,10 @@ function tick(dt){time+=dt;
  else if(state==='end'){if((timer-=dt)<=0){say('');round()}}
  else if(state==='over'&&(timer-=dt)<=0){say('');state='menu';$('#menu').hidden=false;$('#go').textContent='REMATCH'}
  if(state==='play')update(dt);animate(dt);stepParts(dt)}
-let last=performance.now();
-function frame(now){requestAnimationFrame(frame);const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;if(!paused)tick(dt);draw()}
+// drop render resolution when the machine can't keep up
+let last=performance.now(),slow=0,ratio=R.getPixelRatio();
+function frame(now){requestAnimationFrame(frame);const ms=now-last;if(ms<250){slow=ms>22?slow+1:Math.max(0,slow-2);if(slow>50&&ratio>.6){ratio=Math.max(.6,ratio*.8);R.setPixelRatio(ratio);slow=0}}
+ const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;if(!paused)tick(dt);draw()}
 const TARGET=3,BEAT=.42,RAD=10,LAND=1,ORBIT=15;
 const PENTA=[45,48,52,55,57,60,64,67];
 function MUSIC(i,t){if(i%16===0)for(const n of [[33,45,52],[29,45,53],[36,43,52],[31,43,50]][(i/16|0)%4])tone(t,hz(n),hz(n),6,'triangle',.05,1.6);
