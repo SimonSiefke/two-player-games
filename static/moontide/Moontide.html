@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Moontide</title>
+<meta name="description" content="Two players each steer a moon around a tiny ocean planet. Gravity drags the sea along, and the last lighthouse above water wins.">
+<style>
+:root{--a:#ffb454;--b:#7ee0ff;--bg:#05060f}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:#fff;font-family:system-ui,sans-serif;user-select:none}
+canvas{display:block;position:fixed;inset:0}
+[hidden]{display:none!important}
+#hud{position:fixed;inset:0 0 auto;display:flex;justify-content:space-between;padding:16px 22px;pointer-events:none;text-shadow:0 1px 6px #000}
+.p{width:200px}.p b{font-size:14px;letter-spacing:3px}
+#p1{color:var(--a)}#p2{color:var(--b);text-align:right}
+.pips{display:flex;gap:6px;margin:8px 0}#p2 .pips{justify-content:flex-end}
+.pips i{width:14px;height:14px;border-radius:50%;border:2px solid currentColor}.pips i.on{background:currentColor;box-shadow:0 0 12px currentColor}
+.big{font-size:26px;font-weight:700;line-height:1.2}
+.bar{height:6px;margin:6px 0;background:#ffffff2b;border-radius:3px;overflow:hidden}.bar span{display:block;height:100%;background:currentColor}
+#p2 .bar span{margin-left:auto}
+.tag{font-size:13px;min-height:18px;color:#fff}
+#msg{position:fixed;inset:0;display:grid;place-items:center;text-align:center;font-size:clamp(34px,8vw,92px);font-weight:800;letter-spacing:4px;pointer-events:none;text-shadow:0 4px 30px #000}
+#menu{position:fixed;inset:0;display:grid;place-items:center;padding:16px;overflow:auto;background:#0006}
+.card{max-width:600px;padding:26px 30px;border-radius:20px;background:#0b0d1ae0;border:1px solid #ffffff2e;text-align:center}
+h1{margin:0 0 6px;font-size:clamp(34px,7vw,60px);letter-spacing:5px;text-transform:uppercase}
+.card p{margin:10px 0;line-height:1.5;color:#dfe3f5}
+.keys{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}.keys div{padding:12px;border-radius:12px;background:#ffffff12;font-size:14px;line-height:1.6}
+.keys b{display:block}
+button{font:700 19px system-ui;padding:13px 44px;border:0;border-radius:99px;background:#fff;color:#10121f;cursor:pointer}
+button:hover{background:var(--a)}button:focus-visible{outline:3px solid var(--b);outline-offset:3px}
+.card small{display:block;margin-top:14px;color:#aab}
+</style>
+</head>
+<body>
+<div id="split" hidden style="position:fixed;left:50%;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff5;z-index:1"></div>
+<div id="hud">
+<div class="p" id="p1"><b>EMBER</b><div class="pips"></div><div class="big"></div><div class="bar"><span></span></div><div class="tag"></div></div>
+<div class="p" id="p2"><b>FROST</b><div class="pips"></div><div class="big"></div><div class="bar"><span></span></div><div class="tag"></div></div>
+</div>
+<div id="msg"></div>
+<div id="menu"><div class="card"><h1>Moontide</h1>
+<p>You are a moon. The ocean follows you.<br>Drag the tide over your rival's lighthouses and hold it there until their lights go out.</p>
+<div class="keys"><div><b style="color:var(--a)">EMBER</b>WASD: orbit<br>Space: surge</div><div><b style="color:var(--b)">FROST</b>Arrows: orbit<br>Enter: surge</div></div>
+<p>Water rises under your moon <em>and</em> on the far side of the planet, and drains a quarter turn away. Two moons together make a monster tide. Your own lighthouses can drown too.</p>
+<button id="go">PLAY</button><small>P or Esc: pause &nbsp;·&nbsp; M: mute</small></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+'use strict';
+const $=s=>document.querySelector(s),V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z),clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),TAU=Math.PI*2;
+const NAMES=['EMBER','FROST'],COL=['#ffb454','#7ee0ff'],HEX=COL.map(c=>new THREE.Color(c));
+const R=new THREE.WebGLRenderer({antialias:true}),scene=new THREE.Scene();
+R.setPixelRatio(Math.min(devicePixelRatio,1.75));document.body.prepend(R.domElement);scene.background=new THREE.Color('#05060f');
+const cams=[0,1].map(()=>new THREE.PerspectiveCamera(55,1,.1,400));
+function resize(){R.setSize(innerWidth,innerHeight)}addEventListener('resize',resize);resize();
+function view(cam,x,w){cam.aspect=w/innerHeight;cam.updateProjectionMatrix();R.setViewport(x,0,w,innerHeight);R.setScissor(x,0,w,innerHeight);R.setScissorTest(true);R.render(scene,cam)}
+function splitView(){const w=innerWidth/2;view(cams[0],0,w);view(cams[1],w,w)}
+// stars
+function stars(n,r){const a=[];for(let i=0;i<n;i++){const v=V(Math.random()-.5,Math.random()-.5,Math.random()-.5).normalize().multiplyScalar(r*(.7+Math.random()*.3));a.push(v.x,v.y,v.z)}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(a,3));scene.add(new THREE.Points(g,new THREE.PointsMaterial({color:0xcfd8ff,size:1.5,sizeAttenuation:false})))}
+// particles: one additive point cloud, so fading to black is fading out
+const PN=900,pp=new Float32Array(PN*3),pc=new Float32Array(PN*3),parts=Array.from({length:PN},()=>({life:0,max:1,v:V(),c:new THREE.Color(),g:0}));let pi=0;
+const pg=new THREE.BufferGeometry();pg.setAttribute('position',new THREE.BufferAttribute(pp,3));pg.setAttribute('color',new THREE.BufferAttribute(pc,3));
+const pMesh=new THREE.Points(pg,new THREE.PointsMaterial({size:.28,vertexColors:true,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false}));pMesh.frustumCulled=false;scene.add(pMesh);
+function burst(pos,color,n,speed,life=.9){for(let k=0;k<n;k++){const i=pi=(pi+1)%PN,p=parts[i];p.life=p.max=life*(.5+Math.random()*.5);p.c.set(color);
+ p.v.set(Math.random()-.5,Math.random()-.5,Math.random()-.5).normalize().multiplyScalar(speed*(.3+Math.random()*.7));pp[i*3]=pos.x;pp[i*3+1]=pos.y;pp[i*3+2]=pos.z}}
+function stepParts(dt){for(let i=0;i<PN;i++){const p=parts[i];if(p.life<=0)continue;p.life-=dt;const k=Math.max(0,p.life/p.max),j=i*3;
+ pp[j]+=p.v.x*dt;pp[j+1]+=p.v.y*dt;pp[j+2]+=p.v.z*dt;p.v.multiplyScalar(Math.exp(-1.5*dt));pc[j]=p.c.r*k;pc[j+1]=p.c.g*k;pc[j+2]=p.c.b*k}
+ pg.attributes.position.needsUpdate=pg.attributes.color.needsUpdate=true}
+// sound
+let ac,out,mute=false,mStep=0,mNext=0;const hz=n=>440*Math.pow(2,(n-69)/12);
+function tone(t,f,to,dur,type,vol,att=.005){const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(to,t+dur);
+ g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(vol,t+att);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g).connect(out);o.start(t);o.stop(t+dur+.05)}
+function beep(f,to,dur,type='sine',vol=.15){if(ac&&!mute)tone(ac.currentTime,f,to,dur,type,vol)}
+function initAudio(){if(!ac){const A=window.AudioContext||window.webkitAudioContext;if(!A)return;ac=new A();const c=ac.createDynamicsCompressor();out=ac.createGain();out.connect(c).connect(ac.destination);mNext=ac.currentTime+.1;
+ setInterval(()=>{if(mNext<ac.currentTime)mNext=ac.currentTime+.05;while(mNext<ac.currentTime+.15){if(!mute&&!paused)MUSIC(mStep,mNext);mStep++;mNext+=BEAT}},30)}ac.resume()}
+// input
+const KEYS=[['KeyW','KeyS','KeyA','KeyD'],['ArrowUp','ArrowDown','ArrowLeft','ArrowRight']],ACT=[['Space','ShiftLeft'],['Enter','ShiftRight','NumpadEnter']],down={};
+const used=new Set([...KEYS.flat(),...ACT.flat()]),axis=i=>{const[u,d,l,r]=KEYS[i].map(k=>down[k]?1:0),x=r-l,y=u-d,n=x&&y?Math.SQRT1_2:1;return{x:x*n,y:y*n}},held=i=>ACT[i].some(k=>down[k]);
+let state='menu',paused=false,timer=0,time=0,score=[0,0];
+function say(t,c='#fff'){$('#msg').textContent=t;$('#msg').style.color=c}
+function pause(on){if(state==='menu'||paused===on)return;paused=on;$('#msg').dataset.was??='';if(on){$('#msg').dataset.was=$('#msg').textContent;say('PAUSED')}else say($('#msg').dataset.was)}
+addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(used.has(e.code))e.preventDefault();
+ if(e.code==='KeyM'&&!e.repeat)mute=!mute;
+ if(state==='menu'){if((e.code==='Enter'||e.code==='Space')&&!e.repeat)start();return}
+ if((e.code==='KeyP'||e.code==='Escape')&&!e.repeat)return pause(!paused);
+ down[e.code]=true;if(!e.repeat&&!paused&&state==='play')for(const i of[0,1])if(ACT[i].includes(e.code))action(i)});
+addEventListener('keyup',e=>{down[e.code]=false});
+addEventListener('blur',()=>{for(const k in down)down[k]=false;pause(true)});
+addEventListener('pointerdown',()=>pause(false));
+$('#go').onclick=start;
+// match flow
+function pips(){for(const i of[0,1])$('#p'+(i+1)+' .pips').innerHTML=TARGET>1?Array.from({length:TARGET},(_,n)=>`<i class="${n<score[i]?'on':''}"></i>`).join(''):''}
+function hud(i,big,bar,tag){const p='#p'+(i+1);$(p+' .big').textContent=big;$(p+' .bar span').style.width=clamp(bar,0,1)*100+'%';$(p+' .tag').textContent=tag}
+function start(){initAudio();$('#go').blur();$('#menu').hidden=true;paused=false;score=[0,0];round()}
+function round(){resetRound();pips();state='count';timer=2.4;say('3')}
+function win(i,why){if(state!=='play')return;if(i===null){state='end';timer=2.6;say('DRAW');return}
+ score[i]++;pips();const over=score[i]>=TARGET;state=over?'over':'end';timer=over?4:2.8;say(NAMES[i]+(over?' WINS':' '+(why||'SCORES')),COL[i]);beep(300,1200,.7,'triangle',.2)}
+function tick(dt){time+=dt;
+ if(state==='count'){const a=Math.ceil(timer/.8);timer-=dt;const b=Math.ceil(timer/.8);if(timer<=0){state='play';timer=.7;say('GO');beep(880,880,.3)}else if(a!==b){say(String(b));beep(440,440,.12)}}
+ else if(state==='play'){if(timer>0&&(timer-=dt)<=0)say('')}
+ else if(state==='end'){if((timer-=dt)<=0){say('');round()}}
+ else if(state==='over'&&(timer-=dt)<=0){say('');state='menu';$('#menu').hidden=false;$('#go').textContent='REMATCH'}
+ if(state==='play')update(dt);animate(dt);stepParts(dt)}
+let last=performance.now();
+function frame(now){requestAnimationFrame(frame);const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;if(!paused)tick(dt);draw()}
+const TARGET=3,BEAT=.42,RAD=10,LAND=1,ORBIT=15;
+const PENTA=[45,48,52,55,57,60,64,67];
+function MUSIC(i,t){if(i%16===0)for(const n of [[33,45,52],[29,45,53],[36,43,52],[31,43,50]][(i/16|0)%4])tone(t,hz(n),hz(n),6,'triangle',.05,1.6);
+ if([0,3,6,10,13].includes(i%16)){const n=PENTA[(i*7+(i>>4)*3)%8]+12;tone(t,hz(n),hz(n),1.8,'sine',.05)}}
+stars(1400,180);
+scene.add(new THREE.AmbientLight(0xa0b0dd,.95));const sun=new THREE.DirectionalLight(0xfff0dd,.9);sun.position.set(30,40,25);scene.add(sun);
+// Tide profile by angle from a moon: near bulge, smaller far bulge, ebb ring between. Kept in step with the shader below.
+const gauss=(x,w)=>Math.exp(-(x/w)*(x/w)),tide=a=>gauss(a,.5)+.6*gauss(Math.PI-a,.5)-.35*gauss(a-Math.PI/2,.38);
+const U={uM:{value:[V(1,0,0),V(-1,0,0)]},uA:{value:[.8,.8]},uSea:{value:.1},uT:{value:0},uC:{value:HEX},uSun:{value:sun.position.clone().normalize()}};
+const ocean=new THREE.Mesh(new THREE.IcosahedronGeometry(1,36),new THREE.ShaderMaterial({uniforms:U,transparent:true,
+ vertexShader:`uniform vec3 uM[2];uniform float uA[2];uniform float uSea,uT;varying vec3 vN,vP,vD;varying float vH;varying vec2 vG;
+ float g(float x,float w){return exp(-(x/w)*(x/w));}
+ float td(float a){return g(a,.5)+.6*g(3.14159-a,.5)-.35*g(a-1.5708,.38);}
+ float h(vec3 d){float s=uSea;for(int i=0;i<2;i++)s+=uA[i]*td(acos(clamp(dot(d,uM[i]),-.9999,.9999)));
+  return s+.035*sin(d.x*17.+uT*1.3)*sin(d.y*15.-uT)+.03*sin(d.z*21.+uT*1.7);}
+ void main(){vec3 d=normalize(position);vD=d;vH=h(d);vec3 t=normalize(cross(d,abs(d.y)<.9?vec3(0,1,0):vec3(1,0,0))),b=cross(d,t);float e=.02;
+  vec3 p=d*(${RAD}.+vH),p1=normalize(d+t*e),p2=normalize(d+b*e);p1*=${RAD}.+h(p1);p2*=${RAD}.+h(p2);vec3 n=normalize(cross(p1-p,p2-p));if(dot(n,d)<0.)n=-n;
+  vN=n;vP=p;vG=vec2(uA[0]*g(acos(clamp(dot(d,uM[0]),-.9999,.9999)),.38),uA[1]*g(acos(clamp(dot(d,uM[1]),-.9999,.9999)),.38));
+  gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
+ fragmentShader:`uniform vec3 uC[2];uniform vec3 uSun;uniform float uT;varying vec3 vN,vP,vD;varying float vH;varying vec2 vG;
+ void main(){vec3 v=normalize(cameraPosition-vP),n=normalize(vN+.07*vec3(sin(vP.y*6.+uT*2.),sin(vP.z*7.-uT*1.6),sin(vP.x*6.5+uT*1.8)));
+  float f=pow(1.-max(dot(n,v),0.),3.),l=.75+.4*max(dot(n,uSun),0.),s=pow(max(dot(reflect(-uSun,n),v),0.),70.);
+  vec3 c=mix(vec3(.02,.17,.30),vec3(.07,.55,.62),clamp(vH*.7+.25,0.,1.))*l;c+=uC[0]*vG.x*.2+uC[1]*vG.y*.2;
+  float crest=smoothstep(.93,1.,sin(vH*16.-uT*2.))*smoothstep(.25,.9,vH);c+=crest*.18+f*vec3(.35,.55,.8)+s;
+  gl_FragColor=vec4(c,.84+f*.16);}`}));
+ocean.frustumCulled=false;scene.add(ocean);
+// Sea floor, bared by the ebb
+{const g=new THREE.IcosahedronGeometry(1,28),p=g.attributes.position,c=[],v=V(),k=new THREE.Color();
+ for(let i=0;i<p.count;i++){v.fromBufferAttribute(p,i).normalize();const n=Math.sin(v.x*5+1)*Math.sin(v.y*6+2)+Math.sin(v.z*7)*.6+Math.sin(v.x*13+v.y*11)*.25,h=-.38+n*.24;
+  k.setHSL(.09+n*.02,.42,.38+h*.25);c.push(k.r,k.g,k.b);v.multiplyScalar(RAD+h);p.setXYZ(i,v.x,v.y,v.z)}
+ g.setAttribute('color',new THREE.Float32BufferAttribute(c,3));g.computeVertexNormals();scene.add(new THREE.Mesh(g,new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,flatShading:true})))}
+// Lighthouses. Frost's are Ember's turned half way round the planet, so the map is fair.
+const ll=(lat,lon)=>{lat*=Math.PI/180;lon*=Math.PI/180;return V(Math.cos(lat)*Math.sin(lon),Math.sin(lat),Math.cos(lat)*Math.cos(lon))};
+const SPOTS=[[58,20],[8,0],[15,72],[-25,128],[-56,40]],houses=[];
+function lighthouse(team,dir){const g=new THREE.Group(),add=(geo,mat,y,x=0,z=0)=>{const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);g.add(m);return m};
+ const sand=new THREE.MeshStandardMaterial({color:0xd9bd84,roughness:1,flatShading:true}),grass=new THREE.MeshStandardMaterial({color:0x5e9a55,roughness:1,flatShading:true}),white=new THREE.MeshStandardMaterial({color:0xf4efe6}),col=new THREE.MeshStandardMaterial({color:COL[team]});
+ add(new THREE.CylinderGeometry(1,1.9,1.7,11),sand,.05);add(new THREE.CylinderGeometry(.92,1.02,.14,11),grass,.95);
+ add(new THREE.CylinderGeometry(.2,.32,1.1,12),white,1.55);add(new THREE.CylinderGeometry(.255,.285,.25,12),col,1.5);add(new THREE.ConeGeometry(.3,.3,12),col,2.5);
+ for(const a of[.6,2.5,4.4]){add(new THREE.BoxGeometry(.3,.25,.3),white,1.12,Math.cos(a)*.62,Math.sin(a)*.62);add(new THREE.ConeGeometry(.27,.2,4),col,1.34,Math.cos(a)*.62,Math.sin(a)*.62)}
+ const lamp=add(new THREE.SphereGeometry(.2,14,10),new THREE.MeshBasicMaterial({color:COL[team]}),2.24);
+ const beam=add(new THREE.CylinderGeometry(.1,.34,1,16,1,true).translate(0,.5,0),new THREE.MeshBasicMaterial({color:COL[team],transparent:true,opacity:.34,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}),2.3);
+ g.quaternion.setFromUnitVectors(V(0,1,0),dir);g.position.copy(dir).multiplyScalar(RAD);scene.add(g);houses.push({team,dir,g,lamp,beam,air:1,dead:false,wet:false})}
+SPOTS.forEach(([a,b])=>{lighthouse(0,ll(a,b));lighthouse(1,ll(a,b+180))});
+// Moons
+const DROWN=2.4,SURGE=2.2,COOL=6;
+const moons=[0,1].map(i=>{const g=new THREE.Group(),geo=new THREE.IcosahedronGeometry(.85,8),p=geo.attributes.position,v=V();
+ for(let k=0;k<p.count;k++){v.fromBufferAttribute(p,k);const n=Math.sin(v.x*7+i*3)*Math.sin(v.y*8)*Math.sin(v.z*6+1);v.multiplyScalar(1+n*.09);p.setXYZ(k,v.x,v.y,v.z)}geo.computeVertexNormals();
+ const rock=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:COL[i],roughness:.9,flatShading:true,emissive:COL[i],emissiveIntensity:.3}));
+ const halo=new THREE.Mesh(new THREE.TorusGeometry(1.3,.045,8,60),new THREE.MeshBasicMaterial({color:COL[i],transparent:true,opacity:.8}));halo.rotation.x=Math.PI/2;
+ const pull=new THREE.Mesh(new THREE.CylinderGeometry(.15,1.7,4,32,1,true),new THREE.MeshBasicMaterial({color:COL[i],transparent:true,opacity:.1,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}));pull.position.y=-2.5;
+ g.add(rock,halo,pull,new THREE.PointLight(HEX[i],.8,9));scene.add(g);return{g,rock,halo,pull,p:V(),f:V(),v:V(),mass:.8,surge:0,cd:0}});
+let sea=.1;
+function resetRound(){sea=.1;for(const h of houses){h.air=1;h.dead=h.wet=false}moons.forEach((m,i)=>{m.p.copy(ll(-15,i?215:35));m.f.set(0,1,0).addScaledVector(m.p,-m.p.y).normalize();m.v.set(0,0,0);m.mass=.8;m.surge=m.cd=0;m.camSet=false})}
+function action(i){const m=moons[i];if(m.cd>0)return;m.surge=SURGE;m.cd=COOL;beep(70,190,1.4,'sawtooth',.1);burst(m.g.position,COL[i],40,7)}
+const level=d=>sea+moons.reduce((s,m)=>s+m.mass*tide(m.p.angleTo(d)),0);
+function update(dt){sea=Math.min(.6,sea+dt*.006);
+ moons.forEach((m,i)=>{const a=axis(i),r=V().crossVectors(m.f,m.p);m.v.addScaledVector(m.f,a.y*3.4*dt).addScaledVector(r,a.x*3.4*dt).multiplyScalar(Math.exp(-2.6*dt));
+  m.surge-=dt;m.cd=Math.max(0,m.cd-dt);m.mass+=((m.surge>0?1.7:.8)-m.mass)*Math.min(1,5*dt)});
+ const[a,b]=moons,ang=a.p.angleTo(b.p);if(ang<.18){const n=b.p.clone().sub(a.p);if(n.lengthSq()<1e-6)n.copy(a.f);n.normalize();const rel=a.v.dot(n)-b.v.dot(n),push=(.18-ang)*4;
+  if(rel>0){a.v.addScaledVector(n,-rel*.95);b.v.addScaledVector(n,rel*.95);if(rel>.3){beep(150,50,.3,'square',.12);burst(a.g.position.clone().lerp(b.g.position,.5),'#ffffff',30,6)}}a.v.addScaledVector(n,-push*dt*10);b.v.addScaledVector(n,push*dt*10)}
+ for(const m of moons){m.v.addScaledVector(m.p,-m.v.dot(m.p));const s=m.v.length();if(s>1e-5){const q=new THREE.Quaternion().setFromAxisAngle(V().crossVectors(m.p,m.v).normalize(),s*dt);m.p.applyQuaternion(q).normalize();m.v.applyQuaternion(q);m.f.applyQuaternion(q)}m.f.addScaledVector(m.p,-m.f.dot(m.p)).normalize()}
+ for(const h of houses){if(h.dead)continue;h.wet=level(h.dir)>LAND;
+  if(h.wet){h.air-=dt/DROWN;if(Math.random()<dt*14)burst(h.dir.clone().multiplyScalar(RAD+1.6),'#dffaff',2,2);if(h.air<=0){h.dead=true;h.wet=false;burst(h.dir.clone().multiplyScalar(RAD+2.3),COL[h.team],70,7,1.6);beep(420,45,1.1,'triangle',.25)}}
+  else h.air=Math.min(1,h.air+dt*.06)}
+ const left=[0,1].map(i=>houses.filter(h=>h.team===i&&!h.dead).length);if(!left[0]||!left[1])win(left[0]?0:left[1]?1:null,'HOLDS THE SHORE')}
+function animate(dt){if(state==='menu')moons.forEach((m,i)=>{const q=new THREE.Quaternion().setFromAxisAngle(V(.3,i?1:-.8,.2).normalize(),dt*.35);m.p.applyQuaternion(q);m.f.applyQuaternion(q)});
+ moons.forEach((m,i)=>{m.g.position.copy(m.p).multiplyScalar(ORBIT);m.g.quaternion.setFromUnitVectors(V(0,1,0),m.p);m.rock.rotation.y+=dt*.6;const s=m.mass/.8;m.halo.scale.setScalar(s);m.halo.rotation.z+=dt*s;m.pull.material.opacity=.07*s*s;m.rock.material.emissiveIntensity=.3*s;
+  const back=innerWidth/2/innerHeight<.8?1.25:1,pos=m.p.clone().multiplyScalar(28*back).addScaledVector(m.f,-13*back),k=m.camSet?1-Math.exp(-7*dt):1,c=cams[i];m.camSet=true;c.position.lerp(pos,k);c.up.lerp(m.f,k).normalize();c.lookAt(m.p.clone().multiplyScalar(5).addScaledVector(m.f,1));
+  const mine=houses.filter(h=>h.team===i),n=mine.filter(h=>!h.dead).length;hud(i,n+(n===1?' light':' lights'),1-m.cd/COOL,mine.some(h=>h.wet)?'Lighthouse drowning!':m.cd>0?'':'Surge ready')});
+ for(const h of houses){const f=h.wet?.5+.5*Math.sin(time*26):1;h.beam.visible=!h.dead;h.beam.scale.y=.3+2.6*h.air;h.beam.material.opacity=.34*f;h.lamp.material.color.set(h.dead?'#222831':h.wet&&f<.5?'#ff3030':COL[h.team])}
+ U.uT.value=time;U.uSea.value=sea;moons.forEach((m,i)=>{U.uM.value[i].copy(m.p);U.uA.value[i]=m.mass})}
+function draw(){$('#split').hidden=false;splitView()}
+resetRound();pips();requestAnimationFrame(frame);
+</script>
+</body>
+</html>
