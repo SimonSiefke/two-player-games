@@ -15,20 +15,23 @@ const solid=(x,y,r)=>x<OX+r||x>OX+NX*CS-r||y<OY+r||y>OY+NY*CS-r||walls.some(w=>!
 function bounceMove(o,dt,r){let hit=0;o.x+=o.vx*dt;if(solid(o.x,o.y,r)){o.x-=o.vx*dt;o.vx*=-1;hit=1}o.y+=o.vy*dt;if(solid(o.x,o.y,r)){o.y-=o.vy*dt;o.vy*=-1;hit=1}return hit}
 function round(){
   maze();settle=0;shells=[];mines=[];crates=[];rays=[];roundT=0;crateT=3;clearT=32;
-  tanks=[0,1].map(i=>{const [x,y]=center(i?NX-1-(Math.random()*2|0):Math.random()*2|0,Math.random()*NY|0);return{i,x,y,a:i?Math.PI:0,v:0,item:null,ammo:0,shield:0,cool:0,tread:0,kick:0,dead:false,wind:0}});
+  tanks=[0,1].map(i=>{// start in an outer column, facing a long open path, so a first shot does not bounce straight back
+    let best=null;for(let c=0;c<3;c++)for(let r=0;r<NY;r++)for(const [a,b] of open[r][i?NX-1-c:c]){let u=i?NX-1-c:c,v=r,n=0;while(open[v][u].some(d=>d[0]===a&&d[1]===b)){u+=a;v+=b;n++}const q=Math.min(n,3)+Math.random();if(!best||q>best.q)best={q,c:i?NX-1-c:c,r,a,b}}
+    const {a,b}=best,[x,y]=center(best.c,best.r);
+    return{i,x,y,a:Math.atan2(b,a),v:0,item:null,ammo:0,shield:0,cool:0,tread:0,kick:0,dead:false,wind:0}});
 }
 function shoot(t){
   if(t.dead||t.cool>0)return;const c=Math.cos(t.a),s=Math.sin(t.a),x=t.x+c*(R+8),y=t.y+s*(R+8);
   if(t.item==='mine'){mines.push({x:t.x-c*6,y:t.y-s*6,i:t.i,arm:.9});t.item=null;t.cool=.4;tone(300,120,.15,'square',.08);return}
   if(t.item==='ray'){fireRay(t);t.item=null;t.cool=.5;return}
   const n=t.item==='triple'?3:1;if(n===1&&shells.filter(q=>q.i===t.i).length>=4)return;
-  for(let k=0;k<n;k++){const a=t.a+(k-(n-1)/2)*.22;let bx=x,by=y;if(solid(bx,by,5)){bx=t.x;by=t.y}shells.push({x:bx,y:by,vx:Math.cos(a)*285,vy:Math.sin(a)*285,i:t.i,t:5.5,safe:.12})}
+  for(let k=0;k<n;k++){const a=t.a+(k-(n-1)/2)*.22;let bx=x,by=y;if(solid(bx,by,5)){bx=t.x;by=t.y}shells.push({x:bx,y:by,vx:Math.cos(a)*285,vy:Math.sin(a)*285,i:t.i,t:5.5,safe:.32})}
   if(n===3&&--t.ammo<=0)t.item=null;t.cool=.28;t.kick=1;puff(x,y,'#fff',5,90,5);tone(320,90,.14,'square',.11);hiss(1200,.1,.2);
 }
 function rayPath(t,len=1500){const o={x:t.x,y:t.y,vx:Math.cos(t.a)*400,vy:Math.sin(t.a)*400},p=[[o.x,o.y]];let d=0,b=0;while(d<len){if(bounceMove(o,.01,3)){p.push([o.x,o.y]);b++}d+=4;for(const q of tanks)if(!q.dead&&Math.hypot(q.x-o.x,q.y-o.y)<R+3&&(q!==t||b)){p.push([o.x,o.y]);return{p,hit:q}}}p.push([o.x,o.y]);return{p}}
 function fireRay(t){const r=rayPath(t);rays.push({p:r.p,t:.45,c:G.crew[t.i].color});tone(1600,200,.4,'sawtooth',.12);jolt(.4);if(r.hit)hurt(r.hit,t.i)}
 function hurt(t,by){
-  if(t.dead||settle>0&&settle<.8)return;if(t.shield>0){t.shield=0;puff(t.x,t.y,'#bfe9ff',20,220);tone(900,400,.2,'triangle',.15);return}
+  if(t.dead||settle>0&&settle<.86)return;if(t.shield>0){t.shield=0;puff(t.x,t.y,'#bfe9ff',20,220);tone(900,400,.2,'triangle',.15);return}
   t.dead=true;jolt(1);puff(t.x,t.y,[G.crew[t.i].color,'#ffd34d','#fff','#8d99a6'],46,330,9,{life:1.1});tone(120,35,.5,'sawtooth',.25);hiss(600,.6,.5);settle=settle||.9;blame=by===t.i?'Own goal!':'';
 }
 let settle=0,blame='';
@@ -44,7 +47,7 @@ function step(dt){
     for(const m of mines)if(m.arm<=0&&!m.gone&&Math.hypot(m.x-t.x,m.y-t.y)<R+10){m.gone=true;puff(m.x,m.y,['#ffd34d','#ff8a3a'],24,240);hurt(t,m.i)}
   }
   const [a,b]=tanks,d=Math.hypot(b.x-a.x,b.y-a.y);if(!a.dead&&!b.dead&&d<R*2&&d>0){const q=(R*2-d)/2,x=(b.x-a.x)/d,y=(b.y-a.y)/d;a.x-=x*q;a.y-=y*q;b.x+=x*q;b.y+=y*q}
-  for(const s of shells){s.t-=dt;s.safe-=dt;if(bounceMove(s,dt,5)){s.safe=0;tone(700,500,.05,'triangle',.06);puff(s.x,s.y,'#fff',2,60,3)}if(s.t<=0){s.gone=true;puff(s.x,s.y,'#cbb',4,50,4)}for(const t of tanks)if(!t.dead&&!(t.i===s.i&&s.safe>0)&&Math.hypot(t.x-s.x,t.y-s.y)<R+4){s.gone=true;hurt(t,s.i);break}}
+  for(const s of shells){s.t-=dt;s.safe-=dt;if(bounceMove(s,dt,5)){tone(700,500,.05,'triangle',.06);puff(s.x,s.y,'#fff',2,60,3)}if(s.t<=0){s.gone=true;puff(s.x,s.y,'#cbb',4,50,4)}for(const t of tanks)if(!t.dead&&!(t.i===s.i&&s.safe>0)&&Math.hypot(t.x-s.x,t.y-s.y)<R+4){s.gone=true;hurt(t,s.i);break}}
   for(const m of mines)m.arm-=dt;
   if((crateT-=dt)<0){crateT=6;if(crates.length<3){const [x,y]=center(1+Math.random()*(NX-2)|0,Math.random()*NY|0);if(tanks.every(t=>Math.hypot(t.x-x,t.y-y)>150)&&!crates.some(c=>c.x===x&&c.y===y))crates.push({x,y,k:pick(Object.keys(KIND)),t:0})}}
   if((clearT-=dt)<0){clearT=1.6;const w=pick(walls.filter(w=>!w.gone));if(w){w.gone=true;puff(w.x+w.w/2,w.y+w.h/2,w.col,14,150,8);tone(200,110,.1,'triangle',.1);link()}}
